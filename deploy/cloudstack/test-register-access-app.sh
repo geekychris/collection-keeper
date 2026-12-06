@@ -70,7 +70,7 @@ check "secret not in ssh payload" "! grep -qF -- '$secret' $T/ssh.stdin"
 check "payload secretSha256 = sha256(secret)" "python3 -c 'import json;assert json.load(open(\"$T/ssh.stdin\"))[\"secretSha256\"]==\"$hash\"'"
 check "payload keeps client JSON" "python3 -c 'import json;d=json.load(open(\"$T/ssh.stdin\"));assert d[\"routes\"]==[\"collections\"]'"
 check "ssh targets cloud-stack api pod PUT" "grep -q 'ssh .*cs@host' $T/calls && grep -q 'v1/access/apps/collection-keeper' $T/calls"
-check "Secret created once, in the app namespace" "[ \"\$(wc -l < $T/creates)\" = 1 ] && grep -q 'kubectl -n collection-keeper create secret generic collection-keeper-oidc' $T/calls"
+check "Secret created once, in the app namespace" "[ \"\$(wc -l < $T/creates | tr -d ' ')\" = 1 ] && grep -q 'kubectl -n collection-keeper create secret generic collection-keeper-oidc' $T/calls"
 check "no secret creation via ssh" "! grep '^ssh' $T/calls | grep -q 'create secret'"
 
 # existing Secret is reused
@@ -90,6 +90,6 @@ run env STUB_HTTP=200 "$S"; rc=$?; check "200 succeeds" "[ $rc = 0 ]"
 run env OIDC_CLOUDSTACK_SSH= "$S"; rc=$?; check "missing OIDC_CLOUDSTACK_SSH fails" "[ $rc != 0 ]"
 
 if command -v shellcheck >/dev/null; then
-  shellcheck "$S" "$here/test-register-access-app.sh" && ok shellcheck || bad shellcheck
+  if shellcheck "$S" "$here/test-register-access-app.sh"; then ok shellcheck; else bad shellcheck; fi
 fi
-[ "$fails" = 0 ] && { echo "all passed"; exit 0; } || { echo "$fails failed"; exit 1; }
+if [ "$fails" = 0 ]; then echo "all passed"; exit 0; else echo "$fails failed"; exit 1; fi
