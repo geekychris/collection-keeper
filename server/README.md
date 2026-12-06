@@ -24,8 +24,10 @@ One Go binary with Postgres for records and a directory for files.
   `admin` role for the client. Their account is made the first time they
   sign in, and the `admin` role makes them an admin here.
 - **Local accounts with a password:**
-  - `ADMIN_PASSWORD` keeps an account `admin` with that password, which is
-    how to get in when the login service is down.
+  - `ADMIN_PASSWORD` keeps an account `admin` with that password. With a
+    login service it is ignored unless `LOCAL_LOGIN_ENABLED=true`; then it
+    is how to get in when the login service is down. Without a login service
+    it always works.
   - Admins can add more accounts on the People page. On a server without a
     login service, these are everyone's accounts.
 
@@ -52,7 +54,7 @@ on mp2, `microk8s kubectl -n collection-keeper logs deploy/server`.
   it in a link (escaping it again sends everyone to `/`).
 - `pairing decided … approved=true` but no `device paired`: the app stopped
   polling (it was closed, or the code expired); connect again.
-- `signed in without a role for this app`: give the person the `user` or
+- `sign-in refused` with `reason=no_granted_role`: give the person the `user` or
   `admin` role for the client `collection-keeper` in cloud-stack.
 
 ## Settings
@@ -67,6 +69,10 @@ on mp2, `microk8s kubectl -n collection-keeper logs deploy/server`.
 | `OIDC_ISSUER`, `OIDC_CLIENT_ID`, `OIDC_CLIENT_SECRET` | the login service |
 | `OIDC_BACKCHANNEL_URL` | where the server itself reaches the provider, when that differs from the issuer (at home `https://auth.hitorro.com:8443`) |
 | `OIDC_ADMIN_ROLE`, `OIDC_USER_ROLES` | `admin`; `user` (comma-separated) |
+| `OIDC_CALLBACK_PATH` | the redirect path to register with the login service (`/login/oauth2/code/oidc`) |
+| `OIDC_SCOPES` | space or comma separated (`openid profile email`; `openid` is always asked for) |
+| `OIDC_ROLE_CLAIM` | the ID token claim that holds the roles (`roles`; a list or one string) |
+| `LOCAL_LOGIN_ENABLED` | `true` keeps the password sign-in beside OIDC; unset or `false` turns it off when `OIDC_ISSUER` is set (needs `ADMIN_PASSWORD`) |
 | `ADMIN_PASSWORD` | the local `admin` account's password |
 
 You need either `OIDC_ISSUER` or `ADMIN_PASSWORD`.

@@ -45,7 +45,7 @@ func (a *App) adminPage(w http.ResponseWriter, r *http.Request, s *Session) {
 		"Uptime": time.Since(a.started).Round(time.Second).String(), "Started": a.started,
 		"GoVersion": runtime.Version(), "Goroutines": runtime.NumGoroutine(), "HeapBytes": mem.HeapAlloc,
 		"Schema": a.store.SchemaVersion(ctx), "Postgres": pgVersion, "BlobDir": a.cfg.BlobDir,
-		"OIDC": oidc, "LocalAdmin": a.cfg.AdminPassword != "", "Warnings": errs,
+		"OIDC": oidc, "LocalAdmin": a.cfg.AdminPassword != "" && a.cfg.LocalLogin(), "Warnings": errs,
 		"Base": publicBase(r, a.cfg.PublicURL),
 	})
 }

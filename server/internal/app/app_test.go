@@ -17,6 +17,7 @@ import (
 	"os"
 	"regexp"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -46,10 +47,20 @@ func testDB(t *testing.T) string {
 	return u
 }
 
+// syncBuf is a log sink the server writes to and tests read.
+type syncBuf struct {
+	mu sync.Mutex
+	b  bytes.Buffer
+}
+
+func (s *syncBuf) Write(p []byte) (int, error) { s.mu.Lock(); defer s.mu.Unlock(); return s.b.Write(p) }
+func (s *syncBuf) String() string              { s.mu.Lock(); defer s.mu.Unlock(); return s.b.String() }
+
 type harness struct {
-	t   *testing.T
-	app *App
-	srv *httptest.Server
+	logs *syncBuf
+	t    *testing.T
+	app  *App
+	srv  *httptest.Server
 }
 
 func newHarness(t *testing.T, mod func(*Config)) *harness {
@@ -67,14 +78,15 @@ func newHarness(t *testing.T, mod func(*Config)) *harness {
 		mod(&cfg)
 	}
 	ring := NewLogRing(100)
-	logger := slog.New(ring.Handler(slog.NewTextHandler(io.Discard, nil)))
+	logs := &syncBuf{}
+	logger := slog.New(ring.Handler(slog.NewTextHandler(logs, nil)))
 	a, err := New(context.Background(), cfg, logger, ring)
 	if err != nil {
 		t.Fatal(err)
 	}
 	srv := httptest.NewServer(a.Handler())
 	t.Cleanup(func() { srv.Close(); a.Close() })
-	return &harness{t: t, app: a, srv: srv}
+	return &harness{t: t, app: a, srv: srv, logs: logs}
 }
 
 // browser is a cookie-keeping web client that doesn't follow redirects.

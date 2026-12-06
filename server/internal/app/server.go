@@ -37,6 +37,9 @@ func New(ctx context.Context, cfg Config, logger *slog.Logger, logs *LogRing) (*
 			logger.Warn("OpenID Connect provider not reachable yet", "err", err)
 		}
 	}
+	if cfg.OIDCEnabled() && !cfg.LocalLoginEnabled && cfg.AdminPassword != "" {
+		logger.Warn("ADMIN_PASSWORD ignored: OIDC is configured and LOCAL_LOGIN_ENABLED is not true")
+	}
 	if err := a.ensureAdmin(ctx); err != nil {
 		store.Close()
 		return nil, err
@@ -87,7 +90,7 @@ func (a *App) Handler() http.Handler {
 	mux.HandleFunc("GET /login", a.loginPage)
 	mux.HandleFunc("POST /login", a.loginPassword)
 	mux.HandleFunc("GET /login/oidc", a.loginOIDC)
-	mux.HandleFunc("GET "+oidcCallbackPath, a.oidcCallback)
+	mux.HandleFunc("GET "+a.cfg.CallbackPath(), a.oidcCallback)
 	mux.HandleFunc("POST /logout", a.logout)
 
 	// A person's own pages.
@@ -202,7 +205,7 @@ func requestHost(r *http.Request) string {
 	return r.Host
 }
 
-// publicBase is how the client reached us, e.g. https://collections.hitorro.com:8443,
+// publicBase is how the client reached us, e.g. https://keeper.example.com:8443,
 // so links handed back (pairing, sign-in) work from where it is.
 func publicBase(r *http.Request, fallback string) string {
 	if h := requestHost(r); h != "" {

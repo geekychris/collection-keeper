@@ -162,6 +162,13 @@ func (s *Store) PasswordHash(ctx context.Context, userID string) (string, error)
 	return *h, nil
 }
 
+// HasOIDCUser says whether someone with this subject already has a profile.
+func (s *Store) HasOIDCUser(ctx context.Context, sub string) (bool, error) {
+	var ok bool
+	err := s.DB.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM users WHERE oidc_sub=$1)`, sub).Scan(&ok)
+	return ok, err
+}
+
 // UpsertOIDCUser finds or creates the person with this subject, refreshing
 // their name, email and admin flag from the latest sign-in.
 func (s *Store) UpsertOIDCUser(ctx context.Context, sub, username, name, email string, admin bool) (*User, error) {
