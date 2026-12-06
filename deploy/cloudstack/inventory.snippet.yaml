@@ -1,0 +1,4 @@
+# Merge into cloud-stack infra/inventory.yaml (or infra/sites/<site>/inventory.yaml) under services:.
+# docs/APP_SIGN_IN.md W4. Copy of the line cloud-stack carries today.
+services:
+  - {name: collection-keeper, host: mp2, port: 31870, url: "http://mp2.local:31870/healthz", ui: "https://collections.hitorro.com/", purpose: "Collection Keeper sync server (repo collection-keeper, server/): syncs the app's collections, items, locations and photos between devices; library, devices and admin/diagnostics pages (/admin); OIDC sign-in via auth.hitorro.com (roles admin/user), devices pair by code and use tokens at /api/v1/. k8s collection-keeper/server with its own Postgres, media on PVC media (deploy/collection-keeper)", group: apps, auth: "OIDC client collection-keeper (secret collection-keeper/collection-keeper-oidc); local admin password secret collection-keeper/collection-keeper-admin; DB secret collection-keeper/collection-keeper-db"}
