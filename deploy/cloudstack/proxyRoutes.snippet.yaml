@@ -1,0 +1,4 @@
+# Merge into cloud-stack infra/inventory.yaml (or infra/sites/<site>/inventory.yaml) under proxyRoutes:.
+# docs/APP_SIGN_IN.md W3. Sign-in is the site's; /api/v1/ is the devices' token API, open at the proxy.
+proxyRoutes:
+  - {name: collections, service: mp2/collection-keeper, exposure: login, publicPaths: [/api/v1/]}
