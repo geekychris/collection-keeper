@@ -34,6 +34,11 @@ type fakeProvider struct {
 	codes map[string]fakeGrant
 	roles []string
 	sub   string
+
+	roleClaim  string // claim carrying the roles, default "roles"
+	rolesAsStr bool   // send the roles as one space-separated string
+	username   string // preferred_username, default "chris"
+	noUsername bool   // leave preferred_username out
 }
 
 type fakeGrant struct {
@@ -99,11 +104,27 @@ func (p *fakeProvider) token(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	signer, _ := jose.NewSigner(jose.SigningKey{Algorithm: jose.RS256, Key: jose.JSONWebKey{Key: p.key, KeyID: "k1"}}, nil)
-	claims, _ := json.Marshal(map[string]any{
+	m := map[string]any{
 		"iss": p.issuer, "aud": "collection-keeper", "sub": p.sub, "nonce": g.nonce,
 		"exp": time.Now().Add(5 * time.Minute).Unix(), "iat": time.Now().Unix(),
-		"preferred_username": "chris", "name": "Chris Collins", "email": "chris@example.test", "roles": p.roles,
-	})
+		"preferred_username": "chris", "name": "Chris Collins", "email": "chris@example.test",
+	}
+	if p.username != "" {
+		m["preferred_username"] = p.username
+	}
+	if p.noUsername {
+		delete(m, "preferred_username")
+	}
+	claim := "roles"
+	if p.roleClaim != "" {
+		claim = p.roleClaim
+	}
+	if p.rolesAsStr {
+		m[claim] = strings.Join(p.roles, " ")
+	} else {
+		m[claim] = p.roles
+	}
+	claims, _ := json.Marshal(m)
 	jws, _ := signer.Sign(claims)
 	idToken, _ := jws.CompactSerialize()
 	writeJSON(w, 200, map[string]any{"access_token": "opaque", "token_type": "Bearer", "expires_in": 600, "id_token": idToken})
@@ -142,7 +163,7 @@ func TestOIDCSignIn(t *testing.T) {
 		// The browser goes to the issuer on the port it reached us on, and
 		// comes back to the registered redirect URI on that port.
 		if !strings.HasPrefix(loc, "https://auth.example.test:8443/oidc/authorize?") ||
-			!strings.Contains(loc, url.QueryEscape("https://collections.example.test:8443/login/oauth2/code/cloudstack")) {
+			!strings.Contains(loc, url.QueryEscape("https://collections.example.test:8443/login/oauth2/code/oidc")) {
 			t.Fatalf("authorize redirect: %s", loc)
 		}
 		back := p.authorize(loc)
@@ -208,7 +229,7 @@ func TestOIDCSignIn(t *testing.T) {
 	}
 
 	// A replayed callback is refused.
-	if c, _, _ := h.browser().get(oidcCallbackPath + "?code=x&state=nope"); c != http.StatusBadRequest {
+	if c, _, _ := h.browser().get(DefaultCallbackPath + "?code=x&state=nope"); c != http.StatusBadRequest {
 		t.Fatalf("unknown state: %d", c)
 	}
 }

@@ -121,7 +121,7 @@ func (a *App) checkPassword(ctx context.Context, username, pw string) (*User, er
 // ensureAdmin keeps the local "admin" account's password equal to
 // ADMIN_PASSWORD (so rotating the secret rotates the password).
 func (a *App) ensureAdmin(ctx context.Context) error {
-	if a.cfg.AdminPassword == "" {
+	if a.cfg.AdminPassword == "" || !a.cfg.LocalLogin() {
 		return nil
 	}
 	u, err := a.store.UserByUsername(ctx, "admin")

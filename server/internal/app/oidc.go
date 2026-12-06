@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -14,9 +15,6 @@ import (
 	"github.com/coreos/go-oidc/v3/oidc"
 	"golang.org/x/oauth2"
 )
-
-// The redirect path the lab's deploy scripts register for every app.
-const oidcCallbackPath = "/login/oauth2/code/cloudstack"
 
 // oidcClient signs people in with an OpenID Connect provider (at home, the
 // lab's login service at https://auth.<zone>). The browser talks to the
@@ -110,7 +108,7 @@ func (o *oidcClient) oauth(redirectURI, authURL string) *oauth2.Config {
 		ClientSecret: o.cfg.OIDCClientSecret,
 		Endpoint:     oauth2.Endpoint{AuthURL: authURL, TokenURL: o.tokenURL, AuthStyle: oauth2.AuthStyleInHeader},
 		RedirectURL:  redirectURI,
-		Scopes:       []string{oidc.ScopeOpenID, "profile", "email"},
+		Scopes:       o.cfg.Scopes(),
 	}
 }
 
@@ -121,7 +119,7 @@ func (o *oidcClient) start(w http.ResponseWriter, r *http.Request, next string) 
 	}
 	o.gc()
 	state, nonce, verifier := randomToken(24), randomToken(24), oauth2.GenerateVerifier()
-	redirect := publicBase(r, "") + oidcCallbackPath
+	redirect := publicBase(r, "") + o.cfg.CallbackPath()
 	o.pending.Store(state, &oidcPending{nonce: nonce, verifier: verifier, redirectURI: redirect, next: next, expires: time.Now().Add(10 * time.Minute)})
 	u := o.oauth(redirect, o.browserAuthURL(r)).AuthCodeURL(state, oidc.Nonce(nonce), oauth2.S256ChallengeOption(verifier))
 	http.Redirect(w, r, u, http.StatusFound)
@@ -133,10 +131,13 @@ type oidcIdentity struct {
 	Username string   `json:"preferred_username"`
 	Name     string   `json:"name"`
 	Email    string   `json:"email"`
-	Roles    []string `json:"roles"`
+	Roles    []string `json:"-"`
 }
 
-var errNoRole = errors.New("no role for this app")
+var (
+	errNoRole   = errors.New("no role for this app")
+	errBadState = errors.New("this sign-in expired or was already used; start again")
+)
 
 // finish handles the provider's redirect back: it checks the state, swaps
 // the code for an ID token and checks that.
@@ -146,7 +147,7 @@ func (o *oidcClient) finish(r *http.Request) (*oidcIdentity, string, error) {
 	}
 	v, ok := o.pending.LoadAndDelete(r.URL.Query().Get("state"))
 	if !ok {
-		return nil, "", errors.New("this sign-in expired or was already used; start again")
+		return nil, "", errBadState
 	}
 	p := v.(*oidcPending)
 	if time.Now().After(p.expires) {
@@ -176,13 +177,35 @@ func (o *oidcClient) finish(r *http.Request) (*oidcIdentity, string, error) {
 	if err := idt.Claims(&id); err != nil {
 		return nil, "", err
 	}
+	var all map[string]json.RawMessage
+	if err := idt.Claims(&all); err != nil {
+		return nil, "", err
+	}
+	id.Roles = rolesFromClaim(all[o.cfg.RoleClaim()])
 	if id.Sub == "" {
 		return nil, "", errors.New("the ID token has no subject")
+	}
+	if id.Username == "" {
+		id.Username = id.Sub
 	}
 	if !slices.Contains(id.Roles, o.cfg.OIDCAdminRole) && !slices.ContainsFunc(id.Roles, func(r string) bool { return slices.Contains(o.cfg.OIDCUserRoles, r) }) {
 		return &id, p.next, errNoRole
 	}
 	return &id, p.next, nil
+}
+
+// rolesFromClaim reads a claim that is a list of strings or one string
+// (several roles separated by spaces or commas).
+func rolesFromClaim(raw json.RawMessage) []string {
+	var list []string
+	if json.Unmarshal(raw, &list) == nil {
+		return list
+	}
+	var one string
+	if json.Unmarshal(raw, &one) == nil {
+		return strings.FieldsFunc(one, func(r rune) bool { return r == ',' || r == ' ' })
+	}
+	return nil
 }
 
 func (o *oidcClient) gc() {

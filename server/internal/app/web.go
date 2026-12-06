@@ -233,18 +233,27 @@ func (a *App) loginPage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	a.render(w, r, nil, http.StatusOK, "login", "Sign in", map[string]any{
-		"Next": safeNext(r.URL.Query().Get("next")), "OIDC": a.oidc != nil, "Local": true,
+		"Next": safeNext(r.URL.Query().Get("next")), "OIDC": a.oidc != nil, "Local": a.cfg.LocalLogin(),
 	})
 }
 
 func (a *App) loginPassword(w http.ResponseWriter, r *http.Request) {
 	next := safeNext(r.PostFormValue("next"))
+	if !a.cfg.LocalLogin() {
+		a.log.Warn("sign-in refused", "method", "local", "username", clip(r.PostFormValue("username"), 60), "reason", "local_login_disabled", "ip", clientIP(r))
+		if a.oidc != nil {
+			http.Redirect(w, r, "/login/oidc?next="+url.QueryEscape(next), http.StatusSeeOther)
+			return
+		}
+		http.Error(w, "password sign-in is turned off", http.StatusForbidden)
+		return
+	}
 	u, err := a.checkPassword(r.Context(), r.PostFormValue("username"), r.PostFormValue("password"))
 	if err != nil {
 		a.log.Error("checking a password", "err", err)
 	}
 	if u == nil {
-		a.log.Warn("password sign-in refused", "username", clip(r.PostFormValue("username"), 60), "ip", clientIP(r))
+		a.log.Warn("sign-in refused", "method", "local", "username", clip(r.PostFormValue("username"), 60), "reason", "bad_credentials", "ip", clientIP(r))
 		time.Sleep(500 * time.Millisecond)
 		a.render(w, r, nil, http.StatusUnauthorized, "login", "Sign in", map[string]any{
 			"Next": next, "OIDC": a.oidc != nil, "Local": true, "Failed": true,
@@ -255,7 +264,7 @@ func (a *App) loginPassword(w http.ResponseWriter, r *http.Request) {
 		a.errorPage(w, r, nil, http.StatusInternalServerError, err.Error())
 		return
 	}
-	a.log.Info("signed in with a password", "user", u.Username)
+	a.log.Info("sign-in", "sub", "", "username", u.Username, "method", "local", "role", roleName(u.Admin), "new_profile", false)
 	http.Redirect(w, r, next, http.StatusSeeOther)
 }
 
@@ -270,7 +279,7 @@ func (a *App) loginOIDC(w http.ResponseWriter, r *http.Request) {
 	}
 	if err := a.oidc.start(w, r, next); err != nil {
 		a.log.Error("starting an OIDC sign-in", "err", err)
-		a.errorPage(w, r, nil, http.StatusBadGateway, "The login service isn't reachable right now ("+err.Error()+"). An administrator can still sign in with a password.")
+		a.errorPage(w, r, nil, http.StatusBadGateway, "The login service isn't reachable right now ("+err.Error()+")."+map[bool]string{true: " An administrator can still sign in with a password."}[a.cfg.LocalLogin()])
 	}
 }
 
@@ -281,17 +290,23 @@ func (a *App) oidcCallback(w http.ResponseWriter, r *http.Request) {
 	}
 	id, next, err := a.oidc.finish(r)
 	if errors.Is(err, errNoRole) {
-		a.log.Warn("signed in without a role for this app", "user", id.Username, "roles", strings.Join(id.Roles, ","))
+		a.log.Warn("sign-in refused", "sub", id.Sub, "username", id.Username, "method", "oidc", "reason", "no_granted_role")
 		a.errorPage(w, r, nil, http.StatusForbidden, fmt.Sprintf("You (%s) are signed in, but haven't been given access to this app. Ask the site's administrator for the %q role.", id.Username, a.cfg.OIDCUserRoles[0]))
 		return
 	}
 	if err != nil {
-		a.log.Warn("OIDC sign-in failed", "err", err)
+		reason := "oidc_error"
+		if errors.Is(err, errBadState) {
+			reason = "bad_state"
+		}
+		a.log.Warn("sign-in refused", "method", "oidc", "reason", reason, "err", err)
 		a.errorPage(w, r, nil, http.StatusBadRequest, "Signing in failed: "+err.Error())
 		return
 	}
+	existed, _ := a.store.HasOIDCUser(r.Context(), id.Sub)
 	u, err := a.store.UpsertOIDCUser(r.Context(), id.Sub, id.Username, id.Name, id.Email, containsStr(id.Roles, a.cfg.OIDCAdminRole))
 	if err == nil && u.Disabled {
+		a.log.Warn("sign-in refused", "sub", id.Sub, "username", u.Username, "method", "oidc", "reason", "account_disabled")
 		a.errorPage(w, r, nil, http.StatusForbidden, "Your account on this server is disabled.")
 		return
 	}
@@ -302,7 +317,7 @@ func (a *App) oidcCallback(w http.ResponseWriter, r *http.Request) {
 		a.errorPage(w, r, nil, http.StatusInternalServerError, err.Error())
 		return
 	}
-	a.log.Info("signed in", "user", u.Username, "admin", u.Admin)
+	a.log.Info("sign-in", "sub", id.Sub, "username", u.Username, "method", "oidc", "role", roleName(u.Admin), "new_profile", !existed)
 	http.Redirect(w, r, next, http.StatusSeeOther)
 }
 
@@ -733,4 +748,11 @@ func containsStr(xs []string, s string) bool {
 		}
 	}
 	return false
+}
+
+func roleName(admin bool) string {
+	if admin {
+		return "admin"
+	}
+	return "user"
 }
